@@ -1,10 +1,10 @@
 import Link from 'next/link';
 import { createClient } from '@supabase/supabase-js';
-import { createClient as createServerClient } from '@/lib/supabase/server'; // 🚨 Import server client to check auth
+import { createClient as createServerClient } from '@/lib/supabase/server';
 import BlogViewBumper from '@/components/BlogViewBumper';
 import AdBanner from '@/components/AdBanner';
 import BlogComments from '@/components/BlogComments';
-import AdminQuickEdit from '@/components/AdminQuickEdit'; // 🚨 Import the new component
+import AdminQuickEdit from '@/components/AdminQuickEdit'; // 🚨 Imported here
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || 'https://farmingtechbusiness.com';
 
