@@ -1,14 +1,15 @@
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
 import { createClient } from '@supabase/supabase-js';
 import { createClient as createServerClient } from '@/lib/supabase/server';
 import BlogViewBumper from '@/components/BlogViewBumper';
 import AdBanner from '@/components/AdBanner';
 import BlogComments from '@/components/BlogComments';
-import AdminQuickEdit from '@/components/AdminQuickEdit'; // 🚨 Imported here
+import AdminQuickEdit from '@/components/AdminQuickEdit';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL || 'https://farmingtechbusiness.com';
 
-export const revalidate = 0; 
+export const revalidate = 0;
 
 function sb() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!);
@@ -16,10 +17,21 @@ function sb() {
 
 async function getBlog(slug: string) {
   const supabase = sb();
-  const { data: b, error } = await supabase.from('blogs').select('*').eq('slug', slug).single();
+  const { data: b, error } = await supabase
+    .from('blogs')
+    .select('*')
+    .eq('slug', slug)
+    .eq('status', 'published')
+    .single();
   if (!b || error) return null;
 
-  const { data: rel } = await supabase.from('blogs').select('slug,title,category,cover_image_url').eq('category', b.category).neq('id', b.id).limit(3);
+  const { data: rel } = await supabase
+    .from('blogs')
+    .select('slug,title,category,cover_image_url')
+    .eq('category', b.category)
+    .eq('status', 'published')
+    .neq('id', b.id)
+    .limit(3);
 
   let ebooks: any[] = [];
   if (b.linked_ebooks && b.linked_ebooks.length > 0) {
@@ -41,7 +53,7 @@ async function getBlog(slug: string) {
 
 export async function generateMetadata({ params }: { params: { slug: string } }) {
   const d = await getBlog(params.slug);
-  if (!d) return { title: 'Article not found' };
+  if (!d) return { title: 'Article not found', robots: { index: false, follow: false } };
   const b = d.b;
   return {
     title: b.meta_title || b.title,
@@ -77,10 +89,10 @@ function blocks(content: string) {
     flushTable();
 
     const imgMatch = s.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
-    
+
     if (imgMatch) {
-      flushList(); 
-      out.push({ t: "img", alt: imgMatch[1], url: imgMatch[2] }); 
+      flushList();
+      out.push({ t: "img", alt: imgMatch[1], url: imgMatch[2] });
     }
     else if (s.startsWith("###### ")) { flushList(); out.push({ t: "h6", text: s.slice(7) }); }
     else if (s.startsWith("##### ")) { flushList(); out.push({ t: "h5", text: s.slice(6) }); }
@@ -110,8 +122,8 @@ function EbookCard({ ebook, index }: { ebook: any, index: number }) {
         <p className="text-xs text-forest-200 mb-4 line-clamp-2">
           {ebook.description || "Get the complete, practical guide to mastering this agricultural business."}
         </p>
-        <Link 
-          href={'/ebooks/' + ebook.id} 
+        <Link
+          href={'/ebooks/' + ebook.id}
           className="block text-center bg-amber-400 text-forest-900 px-5 py-3 rounded-xl text-sm font-extrabold shadow-md active:scale-95 transition-transform"
         >
           GET THE E-BOOK NOW →
@@ -123,13 +135,13 @@ function EbookCard({ ebook, index }: { ebook: any, index: number }) {
 
 export default async function BlogArticlePage({ params }: { params: { slug: string } }) {
   const d = await getBlog(params.slug);
-  if (!d) return <div className="p-10 text-center">Article not found</div>;
+  if (!d) notFound();
 
-  // 🚨 CHECK IF USER IS ADMIN 🚨
+  // Check if user is admin
   const serverSupabase = createServerClient();
   const { data: { user } } = await serverSupabase.auth.getUser();
   let isAdmin = false;
-  
+
   if (user) {
     const { data: profile } = await serverSupabase.from('profiles').select('role').eq('id', user.id).single();
     if (profile?.role === 'admin' || profile?.role === 'editor') {
@@ -137,16 +149,15 @@ export default async function BlogArticlePage({ params }: { params: { slug: stri
     }
   }
 
-  const { b, rel, ebooks, products } = d;
+  const { b, rel, ebooks, products } = d!;
   const parsedBlocks = blocks(b.content);
-  
+
   let paragraphCount = 0;
 
   return (
     <div className="pb-24 max-w-2xl mx-auto bg-white shadow-sm min-h-screen">
       <BlogViewBumper id={b.id} />
 
-      {/* 🚨 SHOW QUICK EDIT BUTTON IF ADMIN 🚨 */}
       {isAdmin && <AdminQuickEdit blog={b} />}
 
       <header className="px-4 pt-6">
@@ -177,9 +188,9 @@ export default async function BlogArticlePage({ params }: { params: { slug: stri
           if (blk.t === "h4") return <h4 key={i} className="text-lg font-bold text-forest-700 pt-3">{inline(blk.text)}</h4>;
           if (blk.t === "h5") return <h5 key={i} className="text-base font-bold text-forest-600 pt-2">{inline(blk.text)}</h5>;
           if (blk.t === "h6") return <h6 key={i} className="text-sm font-bold text-forest-600 uppercase tracking-wider pt-2">{inline(blk.text)}</h6>;
-          
+
           if (blk.t === "ul") return <ul key={i} className="list-disc pl-5 space-y-1 text-sm">{blk.items.map((it: string, j: number) => <li key={j}>{inline(it)}</li>)}</ul>;
-          
+
           if (blk.t === "table") {
             const rows = blk.rows.map((r: string) => r.split("|").map((c: string) => c.trim()).filter(Boolean));
             return (
@@ -195,7 +206,7 @@ export default async function BlogArticlePage({ params }: { params: { slug: stri
               </div>
             );
           }
-          
+
           paragraphCount++;
           return (
             <div key={i}>
@@ -222,7 +233,7 @@ export default async function BlogArticlePage({ params }: { params: { slug: stri
               )}
               <div className="flex-1">
                 <p className="text-xs font-extrabold text-amber-900 leading-tight mb-2 line-clamp-2">{p.title}</p>
-                <a href={`/go/${p.slug}`} target="_blank" rel="noopener noreferrer" className="block bg-amber-500 text-white text-center py-1.5 rounded-lg text-xs font-extrabold shadow-sm">
+                <a href={`/go/${p.slug}`} target="_blank" rel="noopener noreferrer nofollow sponsored" className="block bg-amber-500 text-white text-center py-1.5 rounded-lg text-xs font-extrabold shadow-sm">
                   Check Price & Buy →
                 </a>
               </div>
