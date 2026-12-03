@@ -59,7 +59,7 @@ function plainText(md: string, max = 155) {
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .split('\n')
       .map((l) => l.trim())
-      .filter((l) => l.length > 60 && !/^(#|\||[-*]\s|\d+\.\s|---)/.test(l))[0] || '';
+      .filter((l) => l.length > 60 && !/^(#|\||>|```|[-*]\s|\d+\.\s|---)/.test(l))[0] || '';
   const clean = line.replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim();
   return clean.length > max ? clean.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : clean;
 }
@@ -88,19 +88,58 @@ function inline(text: string) {
   });
 }
 
+// Splits a table line into cells (keeps empty cells so columns stay aligned)
+function parseRow(r: string) {
+  const t = r.trim();
+  const cells = t.split("|").map((c) => c.trim());
+  if (t.startsWith("|")) cells.shift();
+  if (t.endsWith("|")) cells.pop();
+  return cells;
+}
+
+function isSeparatorRow(cells: string[]) {
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
 function blocks(content: string) {
   const lines = (content || "").split("\n");
   const out: any[] = [];
   let list: string[] = [];
   let table: string[] = [];
+  let inCode = false;
+  let code: string[] = [];
 
   const flushList = () => { if (list.length) { out.push({ t: "ul", items: list }); list = []; } };
   const flushTable = () => { if (table.length) { out.push({ t: "table", rows: table }); table = []; } };
 
+  // If a code fence is never closed, ignore the last fence line so it can't swallow the rest of the post
+  const fenceIdx = lines.map((l, i) => (l.trim().startsWith("```") ? i : -1)).filter((i) => i >= 0);
+  const skipFence = fenceIdx.length % 2 === 1 ? fenceIdx[fenceIdx.length - 1] : -1;
+
   for (let i = 0; i < lines.length; i++) {
-    const s = lines[i].trim();
+    if (i === skipFence) continue;
+    const raw = lines[i];
+    const s = raw.trim();
+
+    if (s.startsWith("```")) {
+      if (inCode) {
+        out.push({ t: "code", text: code.join("\n") });
+        code = [];
+        inCode = false;
+      } else {
+        flushList();
+        flushTable();
+        inCode = true;
+      }
+      continue;
+    }
+    if (inCode) { code.push(raw); continue; }
+
     if (!s) { flushList(); flushTable(); continue; }
-    if (s.startsWith("|")) { flushList(); table.push(s); continue; }
+
+    if (/^-{3,}$/.test(s)) { flushList(); flushTable(); out.push({ t: "hr" }); continue; }
+
+    if (s.includes("|") && !s.startsWith("![")) { flushList(); table.push(s); continue; }
     flushTable();
 
     const imgMatch = s.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
@@ -109,6 +148,7 @@ function blocks(content: string) {
       flushList();
       out.push({ t: "img", alt: imgMatch[1], url: imgMatch[2] });
     }
+    else if (s.startsWith(">")) { flushList(); out.push({ t: "quote", text: s.replace(/^>+\s*/, "") }); }
     else if (s.startsWith("###### ")) { flushList(); out.push({ t: "h6", text: s.slice(7) }); }
     else if (s.startsWith("##### ")) { flushList(); out.push({ t: "h5", text: s.slice(6) }); }
     else if (s.startsWith("#### ")) { flushList(); out.push({ t: "h4", text: s.slice(5) }); }
@@ -118,6 +158,7 @@ function blocks(content: string) {
     else if (s.startsWith("- ") || s.startsWith("* ")) { list.push(s.slice(2)); }
     else { flushList(); out.push({ t: "p", text: s }); }
   }
+  if (inCode && code.length) out.push({ t: "code", text: code.join("\n") });
   flushList();
   flushTable();
   return out;
@@ -197,6 +238,24 @@ export default async function BlogArticlePage({ params }: { params: { slug: stri
             );
           }
 
+          if (blk.t === "hr") return <hr key={i} className="my-6 border-gray-200" />;
+
+          if (blk.t === "quote") {
+            return (
+              <blockquote key={i} className="border-l-4 border-amber-400 bg-amber-50 text-sm text-gray-800 px-4 py-3 rounded-r-xl">
+                {inline(blk.text)}
+              </blockquote>
+            );
+          }
+
+          if (blk.t === "code") {
+            return (
+              <pre key={i} className="bg-gray-50 border border-gray-200 rounded-xl p-3 text-xs text-gray-700 overflow-x-auto whitespace-pre-wrap">
+                {blk.text}
+              </pre>
+            );
+          }
+
           if (blk.t === "h1") return <h1 key={i} className="text-3xl font-extrabold text-forest-900 pt-6">{inline(blk.text)}</h1>;
           if (blk.t === "h2") return <h2 id={slugify(blk.text)} key={i} className="text-2xl font-extrabold text-forest-800 pt-6 border-l-4 border-forest-300 pl-3 scroll-mt-20">{inline(blk.text)}</h2>;
           if (blk.t === "h3") return <h3 key={i} className="text-xl font-bold text-forest-700 pt-4">{inline(blk.text)}</h3>;
@@ -207,12 +266,13 @@ export default async function BlogArticlePage({ params }: { params: { slug: stri
           if (blk.t === "ul") return <ul key={i} className="list-disc pl-5 space-y-1 text-sm">{blk.items.map((it: string, j: number) => <li key={j}>{inline(it)}</li>)}</ul>;
 
           if (blk.t === "table") {
-            const rows = blk.rows.map((r: string) => r.split("|").map((c: string) => c.trim()).filter(Boolean));
+            const rows = blk.rows.map(parseRow).filter((cells: string[]) => !isSeparatorRow(cells));
+            if (rows.length === 0) return null;
             return (
               <div key={i} className="overflow-x-auto my-4">
                 <table className="w-full text-xs border border-gray-200 rounded-xl overflow-hidden">
                   <thead className="bg-forest-50">
-                    <tr>{(rows[0] || []).map((c: string, j: number) => <th key={j} className="p-2 text-left font-extrabold text-forest-800">{c}</th>)}</tr>
+                    <tr>{(rows[0] || []).map((c: string, j: number) => <th key={j} className="p-2 text-left font-extrabold text-forest-800">{inline(c)}</th>)}</tr>
                   </thead>
                   <tbody>
                     {rows.slice(1).map((r: string[], j: number) => <tr key={j} className="border-t border-gray-100">{r.map((c: string, k: number) => <td key={k} className="p-2 text-gray-700">{inline(c)}</td>)}</tr>)}
