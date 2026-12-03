@@ -51,13 +51,28 @@ async function getBlog(slug: string) {
   return { b, rel: rel || [], ebooks, products };
 }
 
+// Turns markdown content into a clean one-line description for Google
+function plainText(md: string, max = 155) {
+  const line =
+    (md || '')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 60 && !/^(#|\||[-*]\s|\d+\.\s|---)/.test(l))[0] || '';
+  const clean = line.replace(/[*_`>]/g, '').replace(/\s+/g, ' ').trim();
+  return clean.length > max ? clean.slice(0, max - 1).replace(/\s+\S*$/, '') + '…' : clean;
+}
+
 export async function generateMetadata({ params }: { params: { slug: string } }) {
   const d = await getBlog(params.slug);
   if (!d) return { title: 'Article not found', robots: { index: false, follow: false } };
   const b = d.b;
+  const raw = (b.meta_description || b.excerpt || '').trim();
+  const description = raw && !raw.startsWith('#') ? raw.slice(0, 160) : plainText(b.content);
   return {
     title: b.meta_title || b.title,
-    description: b.meta_description || b.excerpt || (b.content || '').slice(0, 150),
+    description,
     alternates: { canonical: SITE + '/blog/' + b.slug },
   };
 }
